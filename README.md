@@ -1,6 +1,6 @@
 # ¿Quién no me sigue? 📱
 
-Aplicación móvil (Android e iOS) hecha con **React Native y Expo** que te dice a qué cuentas sigues en Instagram que **no te siguen de vuelta**.
+Aplicación móvil (Android (iOS sin verificar) ) hecha con **React Native y Expo** que te dice a qué cuentas sigues en Instagram que **no te siguen de vuelta**.
 
 > Proyecto personal y educativo. No está afiliado ni respaldado por Instagram ni Meta.
 
@@ -34,7 +34,7 @@ Los nombres de los menús pueden cambiar con el tiempo, pero el recorrido habitu
 ## Requisitos
 
 - [Node.js](https://nodejs.org/) (versión LTS recomendada)
-- Un móvil con la app **Expo Go** instalada (Android o iOS)
+- Un móvil con la app **Expo Go** instalada (Android (iOS sin verificar))
 - El móvil y el ordenador conectados a la misma red wifi
 
 ## Instalación y ejecución
