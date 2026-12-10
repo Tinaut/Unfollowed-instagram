@@ -41,8 +41,8 @@ Los nombres de los menús pueden cambiar con el tiempo, pero el recorrido habitu
 
 ```bash
 # 1. Clona el repositorio
-git clone <URL-DE-TU-REPOSITORIO>
-cd no-me-siguen
+git clone https://github.com/Tinaut/Unfollowed-instagram.git
+cd Unfollowed-instagram
 
 # 2. Instala las dependencias
 npm install
