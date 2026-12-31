@@ -48,12 +48,15 @@ const PALETA = {
 };
 
 async function leerBytesArchivo(asset: DocumentPicker.DocumentPickerAsset): Promise<Uint8Array | ArrayBuffer> {
-  if (Platform.OS === 'web') {
+  try {
     const respuesta = await fetch(asset.uri);
-    return respuesta.arrayBuffer();
+    return await respuesta.arrayBuffer();
+  } catch (fetchError) {
+    if (Platform.OS !== 'web') {
+      return await new File(asset.uri).bytes();
+    }
+    throw fetchError;
   }
-  const archivo = new File(asset.uri);
-  return archivo.bytes();
 }
 
 export default function Index() {
