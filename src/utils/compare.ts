@@ -16,10 +16,26 @@ export type InstagramExportJson =
       relationships_followers?: InstagramRelationshipItem[];
     };
 
+export type CuentaInstagram = {
+  usuario: string;
+  timestamp?: number;
+};
+
+export type OrdenCuentas = 'az' | 'za' | 'recientes' | 'antiguos';
+
 export type ResultadoComparacion = {
-  noTeSiguen: string[];
+  noTeSiguen: CuentaInstagram[];
+  noSigues: CuentaInstagram[];
+  mutuos: CuentaInstagram[];
+  seguidores: string[];
+  seguidos: string[];
   totalSeguidos: number;
   totalSeguidores: number;
+};
+
+export type CambiosHistorial = {
+  dejaronDeSeguir: string[];
+  nuevosSeguidores: string[];
 };
 
 const PATRON_USUARIO_VALIDO = /^[a-z0-9._]+$/;
@@ -56,18 +72,20 @@ function extraerUsuarioDeHref(href: string): string | undefined {
   }
 }
 
-function usuarioDeItem(item: InstagramRelationshipItem): string | undefined {
+function cuentaDeItem(item: InstagramRelationshipItem): CuentaInstagram | undefined {
   const datos = item?.string_list_data?.[0];
+  const timestamp = typeof datos?.timestamp === 'number' && datos.timestamp > 0 ? datos.timestamp : undefined;
+
   if (typeof datos?.href === 'string' && datos.href.trim().length > 0) {
     const desdeHref = extraerUsuarioDeHref(datos.href);
-    if (desdeHref) return desdeHref;
+    if (desdeHref) return { usuario: desdeHref, timestamp };
   }
 
   const nombre = datos?.value ?? item?.title;
   if (typeof nombre === 'string' && nombre.trim().length > 0) {
     const limpio = nombre.trim().toLowerCase();
     if (!SEGMENTOS_RESERVADOS.has(limpio) && PATRON_USUARIO_VALIDO.test(limpio)) {
-      return limpio;
+      return { usuario: limpio, timestamp };
     }
   }
 
@@ -83,7 +101,7 @@ function esCuentaEliminada(usuario: string): boolean {
   );
 }
 
-function extraerUsuarios(json: InstagramExportJson): string[] {
+function extraerCuentas(json: InstagramExportJson): CuentaInstagram[] {
   let lista: unknown;
   if (Array.isArray(json)) {
     lista = json;
@@ -103,41 +121,110 @@ function extraerUsuarios(json: InstagramExportJson): string[] {
     throw new Error('Formato de JSON de Instagram no reconocido.');
   }
 
-  const usuarios: string[] = [];
+  const cuentas: CuentaInstagram[] = [];
   for (const item of lista) {
-    const u = usuarioDeItem(item as InstagramRelationshipItem);
-    if (u && !esCuentaEliminada(u)) {
-      usuarios.push(u);
+    const cuenta = cuentaDeItem(item as InstagramRelationshipItem);
+    if (cuenta && !esCuentaEliminada(cuenta.usuario)) {
+      cuentas.push(cuenta);
     }
   }
-  return usuarios;
+  return cuentas;
+}
+
+function construirMapaCuentas(jsons: InstagramExportJson[]): Map<string, number | undefined> {
+  const mapa = new Map<string, number | undefined>();
+  for (const json of jsons) {
+    for (const c of extraerCuentas(json)) {
+      const previo = mapa.get(c.usuario);
+      if (previo === undefined || (c.timestamp !== undefined && c.timestamp < previo)) {
+        mapa.set(c.usuario, c.timestamp);
+      }
+    }
+  }
+  return mapa;
+}
+
+export function ordenarCuentas(cuentas: CuentaInstagram[], orden: OrdenCuentas): CuentaInstagram[] {
+  const copia = [...cuentas];
+  switch (orden) {
+    case 'az':
+      return copia.sort((a, b) => a.usuario.localeCompare(b.usuario));
+    case 'za':
+      return copia.sort((a, b) => b.usuario.localeCompare(a.usuario));
+    case 'recientes':
+      return copia.sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0) || a.usuario.localeCompare(b.usuario));
+    case 'antiguos':
+      return copia.sort(
+        (a, b) =>
+          (a.timestamp ?? Number.MAX_SAFE_INTEGER) - (b.timestamp ?? Number.MAX_SAFE_INTEGER) ||
+          a.usuario.localeCompare(b.usuario)
+      );
+  }
 }
 
 export function compararSeguidores(
   seguidoresJsons: InstagramExportJson[],
   seguidosJsons: InstagramExportJson[]
 ): ResultadoComparacion {
-  const seguidores = new Set<string>();
-  for (const json of seguidoresJsons) {
-    for (const u of extraerUsuarios(json)) {
-      seguidores.add(u);
+  const mapaSeguidores = construirMapaCuentas(seguidoresJsons);
+  const mapaSeguidos = construirMapaCuentas(seguidosJsons);
+
+  const noTeSiguen: CuentaInstagram[] = [];
+  const mutuos: CuentaInstagram[] = [];
+  const noSigues: CuentaInstagram[] = [];
+
+  for (const [usuario, timestamp] of mapaSeguidos.entries()) {
+    if (mapaSeguidores.has(usuario)) {
+      mutuos.push({ usuario, timestamp });
+    } else {
+      noTeSiguen.push({ usuario, timestamp });
     }
   }
 
-  const seguidos = new Set<string>();
-  for (const json of seguidosJsons) {
-    for (const u of extraerUsuarios(json)) {
-      seguidos.add(u);
+  for (const [usuario, timestamp] of mapaSeguidores.entries()) {
+    if (!mapaSeguidos.has(usuario)) {
+      noSigues.push({ usuario, timestamp });
     }
   }
-
-  const noTeSiguen = Array.from(seguidos)
-    .filter((u) => !seguidores.has(u))
-    .sort((a, b) => a.localeCompare(b));
 
   return {
-    noTeSiguen,
-    totalSeguidos: seguidos.size,
-    totalSeguidores: seguidores.size,
+    noTeSiguen: ordenarCuentas(noTeSiguen, 'az'),
+    noSigues: ordenarCuentas(noSigues, 'az'),
+    mutuos: ordenarCuentas(mutuos, 'az'),
+    seguidores: Array.from(mapaSeguidores.keys()),
+    seguidos: Array.from(mapaSeguidos.keys()),
+    totalSeguidos: mapaSeguidos.size,
+    totalSeguidores: mapaSeguidores.size,
   };
+}
+
+export function calcularCambios(
+  actualSeguidores: string[],
+  anteriorSeguidores: string[]
+): CambiosHistorial {
+  const actualSet = new Set(actualSeguidores);
+  const anteriorSet = new Set(anteriorSeguidores);
+
+  const dejaronDeSeguir = anteriorSeguidores
+    .filter((u) => !actualSet.has(u))
+    .sort((a, b) => a.localeCompare(b));
+
+  const nuevosSeguidores = actualSeguidores
+    .filter((u) => !anteriorSet.has(u))
+    .sort((a, b) => a.localeCompare(b));
+
+  return { dejaronDeSeguir, nuevosSeguidores };
+}
+
+export function formatearFechaUnix(timestamp?: number): string | null {
+  if (!timestamp || !Number.isFinite(timestamp)) return null;
+  try {
+    return new Date(timestamp * 1000).toLocaleDateString('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return null;
+  }
 }
