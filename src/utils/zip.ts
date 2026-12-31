@@ -1,28 +1,64 @@
 import JSZip from 'jszip';
 
+import type { InstagramExportJson } from './compare';
+
+export const MAX_ZIP_BYTES = 50 * 1024 * 1024; // 50 MB
+
 export type DatosExportacion = {
-  seguidores: any[]; // puede haber varios: followers_1.json, followers_2.json...
-  seguidos: any | null;
+  seguidores: InstagramExportJson[];
+  seguidos: InstagramExportJson[];
   archivosEncontrados: string[];
+  tieneHtml: boolean;
 };
 
-export async function leerExportacionZip(uri: string): Promise<DatosExportacion> {
-  const respuesta = await fetch(uri);
-  const buffer = await respuesta.arrayBuffer();
-  const zip = await JSZip.loadAsync(buffer);
+export function validarTamanoZip(size?: number): void {
+  if (typeof size === 'number' && size > MAX_ZIP_BYTES) {
+    const mb = (size / (1024 * 1024)).toFixed(1);
+    throw new Error(
+      `El ZIP pesa ${mb} MB y supera el límite de 50 MB. Exporta solo "Seguidores y seguidos" en Instagram.`
+    );
+  }
+}
 
-  const resultado: DatosExportacion = { seguidores: [], seguidos: null, archivosEncontrados: [] };
+export async function parsearExportacionZip(
+  datos: ArrayBuffer | Uint8Array
+): Promise<DatosExportacion> {
+  const zip = await JSZip.loadAsync(datos);
+
+  const resultado: DatosExportacion = {
+    seguidores: [],
+    seguidos: [],
+    archivosEncontrados: [],
+    tieneHtml: false,
+  };
 
   for (const [ruta, entrada] of Object.entries(zip.files)) {
     if (entrada.dir) continue;
-    const esSeguidores = /(^|\/)followers_\d+\.json$/i.test(ruta);
-    const esSeguidos = /(^|\/)following\.json$/i.test(ruta);
+
+    if (/(^|\/)(followers(_\d+)?|following(_\d+)?)\.html$/i.test(ruta)) {
+      resultado.tieneHtml = true;
+      continue;
+    }
+
+    const esSeguidores = /(^|\/)followers(_\d+)?\.json$/i.test(ruta);
+    const esSeguidos = /(^|\/)following(_\d+)?\.json$/i.test(ruta);
     if (!esSeguidores && !esSeguidos) continue;
 
-    const json = JSON.parse(await entrada.async('string'));
+    const contenido = await entrada.async('string');
+    let json: InstagramExportJson;
+    try {
+      json = JSON.parse(contenido) as InstagramExportJson;
+    } catch {
+      throw new Error(`El archivo "${ruta}" dentro del ZIP no contiene un JSON válido.`);
+    }
+
     resultado.archivosEncontrados.push(ruta);
-    if (esSeguidores) resultado.seguidores.push(json);
-    else resultado.seguidos = json;
+    if (esSeguidores) {
+      resultado.seguidores.push(json);
+    } else {
+      resultado.seguidos.push(json);
+    }
   }
+
   return resultado;
 }
