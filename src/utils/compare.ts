@@ -144,20 +144,26 @@ function construirMapaCuentas(jsons: InstagramExportJson[]): Map<string, number 
   return mapa;
 }
 
+function compararTextoAsc(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function ordenarCuentas(cuentas: CuentaInstagram[], orden: OrdenCuentas): CuentaInstagram[] {
   const copia = [...cuentas];
   switch (orden) {
     case 'az':
-      return copia.sort((a, b) => a.usuario.localeCompare(b.usuario));
+      return copia.sort((a, b) => compararTextoAsc(a.usuario, b.usuario));
     case 'za':
-      return copia.sort((a, b) => b.usuario.localeCompare(a.usuario));
+      return copia.sort((a, b) => compararTextoAsc(b.usuario, a.usuario));
     case 'recientes':
-      return copia.sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0) || a.usuario.localeCompare(b.usuario));
+      return copia.sort(
+        (a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0) || compararTextoAsc(a.usuario, b.usuario)
+      );
     case 'antiguos':
       return copia.sort(
         (a, b) =>
           (a.timestamp ?? Number.MAX_SAFE_INTEGER) - (b.timestamp ?? Number.MAX_SAFE_INTEGER) ||
-          a.usuario.localeCompare(b.usuario)
+          compararTextoAsc(a.usuario, b.usuario)
       );
   }
 }
@@ -216,15 +222,11 @@ export function calcularCambios(
   return { dejaronDeSeguir, nuevosSeguidores };
 }
 
+const MESES_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
 export function formatearFechaUnix(timestamp?: number): string | null {
   if (!timestamp || !Number.isFinite(timestamp)) return null;
-  try {
-    return new Date(timestamp * 1000).toLocaleDateString('es-ES', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return null;
-  }
+  const d = new Date(timestamp * 1000);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getDate()} ${MESES_ES[d.getMonth()]} ${d.getFullYear()}`;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -69,6 +69,8 @@ const PALETA = {
   },
 };
 
+type Tema = (typeof PALETA)['light'];
+
 function limpiarCacheArchivo(asset: DocumentPicker.DocumentPickerAsset | null) {
   if (!asset || Platform.OS === 'web') return;
   try {
@@ -90,6 +92,65 @@ async function leerBytesArchivo(asset: DocumentPicker.DocumentPickerAsset): Prom
     throw fetchError;
   }
 }
+
+type TarjetaCuentaProps = {
+  item: CuentaInstagram;
+  tema: Tema;
+  pestana: Pestana;
+  esIgnorado: boolean;
+  onAbrir: (usuario: string) => void;
+  onToggleIgnorar: (usuario: string) => void;
+};
+
+const TarjetaCuenta = memo(function TarjetaCuenta({
+  item,
+  tema,
+  pestana,
+  esIgnorado,
+  onAbrir,
+  onToggleIgnorar,
+}: TarjetaCuentaProps) {
+  const fecha = formatearFechaUnix(item.timestamp);
+
+  return (
+    <View style={[styles.tarjeta, { backgroundColor: tema.superficie, borderColor: tema.borde }]}>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={`Abrir perfil de @${item.usuario} en Instagram`}
+        style={({ pressed }) => [styles.tarjetaPrincipal, pressed && styles.pulsado]}
+        onPress={() => onAbrir(item.usuario)}>
+        <View style={[styles.avatar, { backgroundColor: tema.avatarFondo }]}>
+          <Text style={styles.inicial}>{item.usuario.charAt(0).toUpperCase()}</Text>
+        </View>
+        <View style={styles.infoUsuario}>
+          <Text style={[styles.usuario, { color: tema.texto }]} numberOfLines={1}>
+            @{item.usuario}
+          </Text>
+          {fecha && (
+            <Text style={[styles.fechaTexto, { color: tema.subtexto }]}>
+              {pestana === 'noSigues' ? `Te sigue desde ${fecha}` : `Desde ${fecha}`}
+            </Text>
+          )}
+        </View>
+        <Text style={[styles.flecha, { color: tema.flecha }]}>↗</Text>
+      </Pressable>
+
+      {(pestana === 'noTeSiguen' || pestana === 'ignorados') && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            esIgnorado ? `Restaurar a @${item.usuario}` : `Ignorar a @${item.usuario}`
+          }
+          onPress={() => onToggleIgnorar(item.usuario)}
+          style={[styles.botonIgnorar, { backgroundColor: tema.superficieSecundaria }]}>
+          <Text style={[styles.textoIgnorar, { color: tema.subtexto }]}>
+            {esIgnorado ? 'Restaurar' : 'Ignorar'}
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  );
+});
 
 export default function Index() {
   const colorScheme = useColorScheme();
@@ -115,27 +176,31 @@ export default function Index() {
 
   const ignoradosSet = useMemo(() => new Set(estadoGuardado.ignorados), [estadoGuardado.ignorados]);
 
-  const cuentasPestana = useMemo<CuentaInstagram[]>(() => {
+  const cuentasOrdenadas = useMemo<CuentaInstagram[]>(() => {
     if (!resultado) return [];
+    let base: CuentaInstagram[];
     switch (pestana) {
       case 'noTeSiguen':
-        return resultado.noTeSiguen.filter((c) => !ignoradosSet.has(c.usuario));
+        base = resultado.noTeSiguen.filter((c) => !ignoradosSet.has(c.usuario));
+        break;
       case 'noSigues':
-        return resultado.noSigues;
+        base = resultado.noSigues;
+        break;
       case 'mutuos':
-        return resultado.mutuos;
+        base = resultado.mutuos;
+        break;
       case 'ignorados':
-        return resultado.noTeSiguen.filter((c) => ignoradosSet.has(c.usuario));
+        base = resultado.noTeSiguen.filter((c) => ignoradosSet.has(c.usuario));
+        break;
     }
-  }, [resultado, pestana, ignoradosSet]);
+    return ordenarCuentas(base, orden);
+  }, [resultado, pestana, orden, ignoradosSet]);
 
   const listaVisible = useMemo(() => {
     const q = busqueda.trim().toLowerCase().replace(/^@/, '');
-    const filtradas = q
-      ? cuentasPestana.filter((c) => c.usuario.includes(q))
-      : cuentasPestana;
-    return ordenarCuentas(filtradas, orden);
-  }, [cuentasPestana, busqueda, orden]);
+    if (!q) return cuentasOrdenadas;
+    return cuentasOrdenadas.filter((c) => c.usuario.includes(q));
+  }, [cuentasOrdenadas, busqueda]);
 
   const contarNoTeSiguenActivos = useMemo(() => {
     if (!resultado) return 0;
@@ -165,6 +230,9 @@ export default function Index() {
       setCargando(true);
       setEstado({ texto: `Analizando ${elegido.name}...`, error: false });
       validarTamanoZip(elegido.size);
+
+      // Cedemos un frame para que el spinner se pinte antes de procesar el ZIP
+      await new Promise((r) => setTimeout(r, 0));
 
       const bytes = await leerBytesArchivo(elegido);
       const datos = await parsearExportacionZip(bytes);
@@ -204,8 +272,6 @@ export default function Index() {
       };
 
       setEstadoGuardado(nuevoEstado);
-      await guardarEstado(nuevoEstado);
-
       setResultado(comp);
       setCambios(diff);
       setNombreZip(elegido.name);
@@ -213,6 +279,9 @@ export default function Index() {
       setBusqueda('');
       setMostrarDetalleCambios(false);
       setEstado(null);
+
+      // Guardamos en segundo plano para no retrasar el pintado de resultados
+      void guardarEstado(nuevoEstado);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       setEstado({ texto: msg, error: true });
@@ -222,19 +291,24 @@ export default function Index() {
     }
   };
 
-  const toggleIgnorar = async (usuario: string) => {
-    const yaIgnorado = ignoradosSet.has(usuario);
-    const nuevosIgnorados = yaIgnorado
-      ? estadoGuardado.ignorados.filter((u) => u !== usuario)
-      : [...estadoGuardado.ignorados, usuario];
+  const toggleIgnorar = useCallback(
+    (usuario: string) => {
+      setEstadoGuardado((prev) => {
+        const yaIgnorado = prev.ignorados.includes(usuario);
+        const nuevosIgnorados = yaIgnorado
+          ? prev.ignorados.filter((u) => u !== usuario)
+          : [...prev.ignorados, usuario];
 
-    const nuevoEstado: EstadoGuardado = {
-      ...estadoGuardado,
-      ignorados: nuevosIgnorados,
-    };
-    setEstadoGuardado(nuevoEstado);
-    await guardarEstado(nuevoEstado);
-  };
+        const nuevoEstado: EstadoGuardado = {
+          ...prev,
+          ignorados: nuevosIgnorados,
+        };
+        void guardarEstado(nuevoEstado);
+        return nuevoEstado;
+      });
+    },
+    []
+  );
 
   const limpiarVista = () => {
     setResultado(null);
@@ -252,7 +326,8 @@ export default function Index() {
       mutuos: 'Seguidores mutuos',
       ignorados: 'Cuentas ignoradas',
     };
-    const texto = `${tituloPestana[pestana]} (${listaVisible.length}):\n` +
+    const texto =
+      `${tituloPestana[pestana]} (${listaVisible.length}):\n` +
       listaVisible.map((c) => `@${c.usuario}`).join('\n');
     try {
       await Share.share({ message: texto });
@@ -261,16 +336,40 @@ export default function Index() {
     }
   };
 
-  const abrirUrl = async (url: string, errorTexto: string) => {
+  const abrirUrl = useCallback(async (url: string, errorTexto: string) => {
     try {
       await Linking.openURL(url);
     } catch {
       setEstado({ texto: errorTexto, error: true });
     }
-  };
+  }, []);
 
-  const renderHeaderLista = () => {
-    if (!resultado) return null;
+  const abrirPerfil = useCallback(
+    (usuario: string) => {
+      void abrirUrl(
+        `https://instagram.com/${encodeURIComponent(usuario)}`,
+        `No se pudo abrir el perfil de @${usuario}.`
+      );
+    },
+    [abrirUrl]
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: CuentaInstagram }) => (
+      <TarjetaCuenta
+        item={item}
+        tema={tema}
+        pestana={pestana}
+        esIgnorado={ignoradosSet.has(item.usuario)}
+        onAbrir={abrirPerfil}
+        onToggleIgnorar={toggleIgnorar}
+      />
+    ),
+    [tema, pestana, ignoradosSet, abrirPerfil, toggleIgnorar]
+  );
+
+  const headerLista = useMemo(() => {
+    if (!resultado) return undefined;
 
     const hayCambios =
       cambios && (cambios.dejaronDeSeguir.length > 0 || cambios.nuevosSeguidores.length > 0);
@@ -351,59 +450,18 @@ export default function Index() {
             );
           })}
         </View>
-
-        <TextInput
-          accessibilityLabel="Buscar por nombre de usuario"
-          style={[
-            styles.buscador,
-            {
-              backgroundColor: tema.superficie,
-              borderColor: tema.borde,
-              color: tema.texto,
-            },
-          ]}
-          placeholder="Buscar por @usuario..."
-          placeholderTextColor={tema.placeholder}
-          value={busqueda}
-          onChangeText={setBusqueda}
-          autoCapitalize="none"
-          autoCorrect={false}
-          clearButtonMode="while-editing"
-        />
-
-        <View style={styles.ordenFila}>
-          {(
-            [
-              { id: 'az', label: 'A–Z' },
-              { id: 'za', label: 'Z–A' },
-              { id: 'recientes', label: 'Recientes' },
-              { id: 'antiguos', label: 'Antiguos' },
-            ] as { id: OrdenCuentas; label: string }[]
-          ).map((op) => {
-            const activo = orden === op.id;
-            return (
-              <Pressable
-                key={op.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected: activo }}
-                onPress={() => setOrden(op.id)}
-                style={[
-                  styles.ordenChip,
-                  {
-                    borderColor: activo ? ACENTO : tema.borde,
-                    backgroundColor: tema.superficie,
-                  },
-                ]}>
-                <Text style={[styles.ordenTexto, { color: activo ? ACENTO : tema.subtexto }]}>
-                  {op.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
       </View>
     );
-  };
+  }, [
+    resultado,
+    cambios,
+    tema,
+    contarNoTeSiguenActivos,
+    contarIgnoradosEnResultado,
+    nombreZip,
+    mostrarDetalleCambios,
+    pestana,
+  ]);
 
   return (
     <View style={[styles.pantalla, { backgroundColor: tema.fondo, paddingTop: insets.top + 14 }]}>
@@ -511,69 +569,81 @@ export default function Index() {
           </View>
         </View>
       ) : (
-        <FlatList
-          data={listaVisible}
-          keyExtractor={(item) => item.usuario}
-          ListHeaderComponent={renderHeaderLista}
-          contentContainerStyle={[styles.lista, { paddingBottom: insets.bottom + 24 }]}
-          ListEmptyComponent={
-            <Text style={[styles.vacio, { color: tema.subtexto }]}>
-              {cuentasPestana.length === 0
-                ? pestana === 'noTeSiguen'
-                  ? '¡Genial! Todas las cuentas activas que sigues te siguen de vuelta.'
-                  : 'No hay cuentas en esta categoría.'
-                : 'Ninguna cuenta coincide con tu búsqueda.'}
-            </Text>
-          }
-          renderItem={({ item }) => {
-            const fecha = formatearFechaUnix(item.timestamp);
-            const esIgnorado = ignoradosSet.has(item.usuario);
+        <>
+          <View style={styles.controlesBusqueda}>
+            <TextInput
+              accessibilityLabel="Buscar por nombre de usuario"
+              style={[
+                styles.buscador,
+                {
+                  backgroundColor: tema.superficie,
+                  borderColor: tema.borde,
+                  color: tema.texto,
+                },
+              ]}
+              placeholder="Buscar por @usuario..."
+              placeholderTextColor={tema.placeholder}
+              value={busqueda}
+              onChangeText={setBusqueda}
+              autoCapitalize="none"
+              autoCorrect={false}
+              clearButtonMode="while-editing"
+            />
 
-            return (
-              <View style={[styles.tarjeta, { backgroundColor: tema.superficie, borderColor: tema.borde }]}>
-                <Pressable
-                  accessibilityRole="link"
-                  accessibilityLabel={`Abrir perfil de @${item.usuario} en Instagram`}
-                  style={({ pressed }) => [styles.tarjetaPrincipal, pressed && styles.pulsado]}
-                  onPress={() =>
-                    abrirUrl(
-                      `https://instagram.com/${encodeURIComponent(item.usuario)}`,
-                      `No se pudo abrir el perfil de @${item.usuario}.`
-                    )
-                  }>
-                  <View style={[styles.avatar, { backgroundColor: tema.avatarFondo }]}>
-                    <Text style={styles.inicial}>{item.usuario.charAt(0).toUpperCase()}</Text>
-                  </View>
-                  <View style={styles.infoUsuario}>
-                    <Text style={[styles.usuario, { color: tema.texto }]} numberOfLines={1}>
-                      @{item.usuario}
-                    </Text>
-                    {fecha && (
-                      <Text style={[styles.fechaTexto, { color: tema.subtexto }]}>
-                        {pestana === 'noSigues' ? `Te sigue desde ${fecha}` : `Desde ${fecha}`}
-                      </Text>
-                    )}
-                  </View>
-                  <Text style={[styles.flecha, { color: tema.flecha }]}>↗</Text>
-                </Pressable>
-
-                {(pestana === 'noTeSiguen' || pestana === 'ignorados') && (
+            <View style={styles.ordenFila}>
+              {(
+                [
+                  { id: 'az', label: 'A–Z' },
+                  { id: 'za', label: 'Z–A' },
+                  { id: 'recientes', label: 'Recientes' },
+                  { id: 'antiguos', label: 'Antiguos' },
+                ] as { id: OrdenCuentas; label: string }[]
+              ).map((op) => {
+                const activo = orden === op.id;
+                return (
                   <Pressable
+                    key={op.id}
                     accessibilityRole="button"
-                    accessibilityLabel={
-                      esIgnorado ? `Restaurar a @${item.usuario}` : `Ignorar a @${item.usuario}`
-                    }
-                    onPress={() => toggleIgnorar(item.usuario)}
-                    style={[styles.botonIgnorar, { backgroundColor: tema.superficieSecundaria }]}>
-                    <Text style={[styles.textoIgnorar, { color: tema.subtexto }]}>
-                      {esIgnorado ? 'Restaurar' : 'Ignorar'}
+                    accessibilityState={{ selected: activo }}
+                    onPress={() => setOrden(op.id)}
+                    style={[
+                      styles.ordenChip,
+                      {
+                        borderColor: activo ? ACENTO : tema.borde,
+                        backgroundColor: tema.superficie,
+                      },
+                    ]}>
+                    <Text style={[styles.ordenTexto, { color: activo ? ACENTO : tema.subtexto }]}>
+                      {op.label}
                     </Text>
                   </Pressable>
-                )}
-              </View>
-            );
-          }}
-        />
+                );
+              })}
+            </View>
+          </View>
+
+          <FlatList
+            data={listaVisible}
+            keyExtractor={(item) => item.usuario}
+            ListHeaderComponent={headerLista}
+            renderItem={renderItem}
+            initialNumToRender={15}
+            maxToRenderPerBatch={20}
+            windowSize={7}
+            removeClippedSubviews={Platform.OS === 'android'}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[styles.lista, { paddingBottom: insets.bottom + 24 }]}
+            ListEmptyComponent={
+              <Text style={[styles.vacio, { color: tema.subtexto }]}>
+                {cuentasOrdenadas.length === 0
+                  ? pestana === 'noTeSiguen'
+                    ? '¡Genial! Todas las cuentas activas que sigues te siguen de vuelta.'
+                    : 'No hay cuentas en esta categoría.'
+                  : 'Ninguna cuenta coincide con tu búsqueda.'}
+              </Text>
+            }
+          />
+        </>
       )}
 
       <Modal
@@ -691,6 +761,7 @@ const styles = StyleSheet.create({
   desactivado: { opacity: 0.45 },
   pulsado: { opacity: 0.7 },
 
+  controlesBusqueda: { gap: 8, marginBottom: 10 },
   headerLista: { gap: 12, marginBottom: 12 },
   resumen: {
     borderRadius: 16,
