@@ -8,6 +8,7 @@
     "scheme": "nomesiguen",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.tinaut.nomesiguen",
       "icon": "./assets/expo.icon"
     },
     "android": {

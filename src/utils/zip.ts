@@ -23,6 +23,7 @@ export function validarTamanoZip(size?: number): void {
 export async function parsearExportacionZip(
   datos: ArrayBuffer | Uint8Array
 ): Promise<DatosExportacion> {
+  validarTamanoZip(datos.byteLength);
   const zip = await JSZip.loadAsync(datos);
 
   const resultado: DatosExportacion = {

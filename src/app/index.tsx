@@ -47,6 +47,16 @@ const PALETA = {
   },
 };
 
+function limpiarCacheArchivo(asset: DocumentPicker.DocumentPickerAsset | null) {
+  if (!asset || Platform.OS === 'web') return;
+  try {
+    const f = new File(asset.uri);
+    if (f.exists) f.delete();
+  } catch {
+    // Ignoramos errores al limpiar la caché temporal
+  }
+}
+
 async function leerBytesArchivo(asset: DocumentPicker.DocumentPickerAsset): Promise<Uint8Array | ArrayBuffer> {
   try {
     const respuesta = await fetch(asset.uri);
@@ -98,6 +108,7 @@ export default function Index() {
 
       validarTamanoZip(elegido.size);
 
+      limpiarCacheArchivo(archivo);
       setArchivo(elegido);
       setResultado(null);
       setBusqueda('');
@@ -158,6 +169,7 @@ export default function Index() {
   };
 
   const limpiar = () => {
+    limpiarCacheArchivo(archivo);
     setArchivo(null);
     setResultado(null);
     setBusqueda('');

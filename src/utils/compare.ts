@@ -23,18 +23,52 @@ export type ResultadoComparacion = {
 };
 
 const PATRON_USUARIO_VALIDO = /^[a-z0-9._]+$/;
+const SEGMENTOS_RESERVADOS = new Set([
+  '_u',
+  'p',
+  'reel',
+  'reels',
+  'stories',
+  'explore',
+  'accounts',
+  'direct',
+  'www.instagram.com',
+  'instagram.com',
+]);
+
+function extraerUsuarioDeHref(href: string): string | undefined {
+  try {
+    const url = new URL(href.trim());
+    const host = url.hostname.toLowerCase();
+    if (host !== 'instagram.com' && !host.endsWith('.instagram.com')) {
+      return undefined;
+    }
+    const segmentos = url.pathname.split('/').filter(Boolean);
+    if (segmentos.length === 0) return undefined;
+
+    const candidato = (segmentos[0] === '_u' ? segmentos[1] : segmentos[0])?.toLowerCase();
+    if (!candidato || SEGMENTOS_RESERVADOS.has(candidato)) {
+      return undefined;
+    }
+    return PATRON_USUARIO_VALIDO.test(candidato) ? candidato : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function usuarioDeItem(item: InstagramRelationshipItem): string | undefined {
   const datos = item?.string_list_data?.[0];
-  const href = datos?.href;
-  if (typeof href === 'string' && href.trim().length > 0) {
-    const ultimo = href.split('?')[0].split('/').filter(Boolean).pop();
-    if (ultimo) return ultimo.toLowerCase();
+  if (typeof datos?.href === 'string' && datos.href.trim().length > 0) {
+    const desdeHref = extraerUsuarioDeHref(datos.href);
+    if (desdeHref) return desdeHref;
   }
 
   const nombre = datos?.value ?? item?.title;
   if (typeof nombre === 'string' && nombre.trim().length > 0) {
-    return nombre.trim().toLowerCase();
+    const limpio = nombre.trim().toLowerCase();
+    if (!SEGMENTOS_RESERVADOS.has(limpio) && PATRON_USUARIO_VALIDO.test(limpio)) {
+      return limpio;
+    }
   }
 
   return undefined;
@@ -50,16 +84,29 @@ function esCuentaEliminada(usuario: string): boolean {
 }
 
 function extraerUsuarios(json: InstagramExportJson): string[] {
-  const lista = Array.isArray(json)
-    ? json
-    : (json?.relationships_following ?? json?.relationships_followers ?? []);
+  let lista: unknown;
+  if (Array.isArray(json)) {
+    lista = json;
+  } else if (json && typeof json === 'object') {
+    if ('relationships_following' in json) {
+      lista = json.relationships_following;
+    } else if ('relationships_followers' in json) {
+      lista = json.relationships_followers;
+    } else {
+      throw new Error('Formato de JSON de Instagram no reconocido.');
+    }
+  } else {
+    throw new Error('Formato de JSON de Instagram no reconocido.');
+  }
 
-  if (!Array.isArray(lista)) return [];
+  if (!Array.isArray(lista)) {
+    throw new Error('Formato de JSON de Instagram no reconocido.');
+  }
 
   const usuarios: string[] = [];
   for (const item of lista) {
-    const u = usuarioDeItem(item);
-    if (u && !esCuentaEliminada(u) && PATRON_USUARIO_VALIDO.test(u)) {
+    const u = usuarioDeItem(item as InstagramRelationshipItem);
+    if (u && !esCuentaEliminada(u)) {
       usuarios.push(u);
     }
   }

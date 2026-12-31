@@ -44,3 +44,26 @@ test('ignora cuentas eliminadas en español e inglés y usa title como fallback'
   const res = compararSeguidores(seguidores, seguidos);
   assert.deepEqual(res.noTeSiguen, ['usuariovalido']);
 });
+
+test('no extrae dominios ni segmentos reservados como usuarios desde href incompletos', () => {
+  const seguidores = [[]];
+  const seguidos = [
+    {
+      relationships_following: [
+        { string_list_data: [{ href: 'https://www.instagram.com/' }] },
+        { string_list_data: [{ href: 'https://www.instagram.com/_u/' }] },
+        { string_list_data: [{ href: 'https://www.instagram.com/cuenta_real/' }] },
+      ],
+    },
+  ];
+
+  const res = compararSeguidores(seguidores, seguidos);
+  assert.deepEqual(res.noTeSiguen, ['cuenta_real']);
+});
+
+test('lanza error si el JSON de Instagram no tiene una estructura reconocida', () => {
+  assert.throws(
+    () => compararSeguidores([[]], [{ clave_desconocida: [] } as never]),
+    /no reconocido/
+  );
+});
